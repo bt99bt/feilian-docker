@@ -16,6 +16,12 @@ docker compose exec -T feilian clash-config
 
 Compose 默认从公开的 GHCR 包拉取 `ghcr.io/bt99bt/feilian-docker:latest`，无需登录，也不会在本地构建。建议在本地 `.env` 中设置 `FEILIAN_IMAGE=ghcr.io/bt99bt/feilian-docker:0.1.2`，由自己决定何时升级；也可填 `@sha256:...` 固定到发布清单的摘要。`docker compose up -d` 每次都会检查并拉取所选镜像。
 
+国内用户可以改用阿里云 ACR。双仓库发布首次成功后，在本地 `.env` 设置以下内容，再运行 `docker compose up -d`；日常使用建议将 `latest` 换成 ACR 中实际已发布的版本号。ACR 仓库需设为公开，才能免登录拉取。
+
+```dotenv
+FEILIAN_IMAGE=registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:latest
+```
+
 容器启动日志会打印 Clash/Mihomo 配置；第三条命令可随时单独输出。SOCKS5 只监听宿主机 `127.0.0.1:1080`，仅支持 TCP CONNECT。
 
 打开 [飞连操作页面](http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale)，完成企业激活、扫码登录并连接 VPN。VPN 网卡及路由就绪后，SOCKS5 才会启动。从 `0.1.2` 起，前端登录数据、后端令牌和设备配置都保存在 Docker 卷中；普通重启或重建容器不会因文件丢失而要求重新登录。若企业服务端主动使会话过期，仍需重新登录。卷中含有登录凭据，不要分享或导出给他人。
@@ -82,15 +88,22 @@ docker compose down
 
 ## 镜像发布
 
-[Container 工作流](.github/workflows/container.yml) 在 PR 和 `main` 推送时检查脚本语法并构建 `linux/amd64`、`linux/arm64`，不推送镜像。只有推送 `vMAJOR.MINOR.PATCH` 标签时才使用仓库的 `GITHUB_TOKEN` 发布到 GHCR，无需另存发布密钥。构建时从飞连官网下载 Linux v3.2.16 安装包并校验 SHA-256；仓库不包含飞连安装包、已构建镜像或登录状态。工作流生成 `MAJOR.MINOR.PATCH`、`sha-<短提交号>` 和 `latest` 标签，附带 SBOM、构建来源信息，并检查发布清单包含两个架构。镜像版本表示本仓库的封装版本，飞连客户端版本见 Dockerfile；二者独立更新。
+[Container 工作流](.github/workflows/container.yml) 在 PR、`main` 推送和手动运行时检查脚本语法并构建 `linux/amd64`、`linux/arm64`，不推送镜像。只有推送 `vMAJOR.MINOR.PATCH` 标签时才发布：共用同一个 builder 和构建缓存，分别导出到 GHCR 和 ACR。当前仓库公开，使用标准 GitHub 托管 runner 免费，不占私有仓库的构建分钟额度。
+
+发布目标为 `ghcr.io/bt99bt/feilian-docker` 和 `registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public`。维护者需在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Secrets** 配置 `ACR_USERNAME`、`ACR_PASSWORD`，分别填写 ACR 访问凭证页面提供的登录用户名和固定密码；GHCR 继续使用仓库自带的 `GITHUB_TOKEN`。ACR 只负责存储和分发，关闭 ACR 的「代码变更自动构建镜像」，避免另一套构建规则覆盖发布标签。仓库如需免登录分享，应在 ACR 控制台设为公开。
+
+构建时从飞连官网下载 Linux v3.2.16 安装包并校验 SHA-256；仓库不包含飞连安装包、已构建镜像或登录状态。两个镜像仓库都生成 `MAJOR.MINOR.PATCH`、`sha-<短提交号>` 和 `latest` 标签。GHCR 保留 SBOM、构建来源信息；为兼容当前 ACR，ACR 导出关闭证明附件，并复用前一步的构建缓存。两边的索引摘要可能不同，各架构镜像摘要必须相同；固定摘要时使用所选仓库自己的索引摘要。
+
+发布完成后逐个验证两个仓库的所有标签，确保索引摘要与各自导出结果一致、发布清单包含两个架构，并且两边各架构镜像摘要相同。凭据缺失、任一仓库推送或验证失败都会使发布失败。跨仓库推送无法保证原子性，失败时应先检查两个仓库的标签状态，再重跑失败的发布任务。镜像版本表示本仓库的封装版本，飞连客户端版本见 Dockerfile；二者独立更新。
 
 后续发布示例：先把变更合入 `main` 并确认 Container 检查通过，再在该提交上执行：
 
 ```sh
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.3
+git push origin v0.1.3
 gh run list --workflow container.yml --limit 5
-docker buildx imagetools inspect ghcr.io/bt99bt/feilian-docker:0.1.1
+docker buildx imagetools inspect ghcr.io/bt99bt/feilian-docker:0.1.3
+docker buildx imagetools inspect registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:0.1.3
 ```
 
-后续发布递增本仓库版本号，不要将新内容重新推送到已有版本标签。镜像包公开供匿名拉取；GitHub Actions 仍用仓库的 `GITHUB_TOKEN` 发布新版本。
+后续发布递增本仓库版本号，不要将新内容重新推送到已有版本标签。旧版本不会自动补传到 ACR，首次使用 ACR 前先确认对应镜像已经发布。镜像更新后，使用方运行 `docker compose up -d` 才会拉取并重建容器。

@@ -1,6 +1,7 @@
 name: Container
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   push:
@@ -10,6 +11,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: container-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -17,10 +22,12 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  ACR_REGISTRY: registry.cn-hangzhou.aliyuncs.com
+  ACR_IMAGE_NAME: misslle/misslle_public
 
 jobs:
   build:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -35,9 +42,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: false
           cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   publish:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -52,6 +60,20 @@ jobs:
             echo "Release tags must be vMAJOR.MINOR.PATCH" >&2
             exit 1
           }
+      - name: Check ACR credentials
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          for name in ACR_USERNAME ACR_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Set the $name repository Actions secret before publishing."
+              exit 1
+            fi
+          done
+      - name: Read source timestamp
+        id: source
+        run: echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Log in to GHCR
@@ -60,31 +82,87 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
       - name: Image metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=semver,pattern={{version}}
             type=sha,prefix=sha-
             type=raw,value=latest
-      - name: Build and publish both architectures
+      - name: ACR image metadata
+        id: meta-acr
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.ACR_REGISTRY }}/${{ env.ACR_IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+            type=raw,value=latest
+      - name: Build and publish both architectures to GHCR
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: SOURCE_DATE_EPOCH=${{ steps.source.outputs.epoch }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           sbom: true
           provenance: mode=min
-      - name: Verify published manifest
+      # Reuse the same builder cache, exporting without attestation manifests for ACR compatibility.
+      - name: Publish both architectures to ACR
+        id: build-acr
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: SOURCE_DATE_EPOCH=${{ steps.source.outputs.epoch }}
+          tags: ${{ steps.meta-acr.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: false
+          provenance: false
+      - name: Verify all published tags in both registries
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          GHCR_DIGEST: ${{ steps.build.outputs.digest }}
+          GHCR_TAGS: ${{ steps.meta.outputs.tags }}
+          ACR_DIGEST: ${{ steps.build-acr.outputs.digest }}
+          ACR_TAGS: ${{ steps.meta-acr.outputs.tags }}
         run: |
-          docker buildx imagetools inspect "$REGISTRY/$IMAGE_NAME@$DIGEST" --raw \
-            | jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | (index("amd64") != null and index("arm64") != null)'
+          reference_platforms=''
+          verify_registry() {
+            local tags="$1" digest="$2" image manifest platforms
+            test -n "$tags"
+            test -n "$digest"
+            while IFS= read -r image; do
+              [[ -n "$image" ]] || continue
+              echo "Verifying $image"
+              manifest="$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}')"
+              jq -e --arg digest "$digest" '
+                .digest == $digest and
+                ([.manifests[].platform | select(.os == "linux") | .architecture]
+                  | (index("amd64") != null and index("arm64") != null))' <<< "$manifest"
+              platforms="$(jq -cS '[.manifests[] | select(.platform.os == "linux")
+                | {platform, digest}] | sort_by(.platform.architecture)' <<< "$manifest")"
+              if [[ -z "$reference_platforms" ]]; then
+                reference_platforms="$platforms"
+              elif [[ "$platforms" != "$reference_platforms" ]]; then
+                echo "::error::Platform image digests differ for $image."
+                return 1
+              fi
+            done <<< "$tags"
+          }
+          verify_registry "$GHCR_TAGS" "$GHCR_DIGEST"
+          verify_registry "$ACR_TAGS" "$ACR_DIGEST"
