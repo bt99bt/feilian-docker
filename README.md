@@ -14,12 +14,12 @@ docker compose ps
 docker compose exec -T feilian clash-config
 ```
 
-Compose 默认从公开的 GHCR 包拉取 `ghcr.io/bt99bt/feilian-docker:latest`，无需登录，也不会在本地构建。建议在本地 `.env` 中设置 `FEILIAN_IMAGE=ghcr.io/bt99bt/feilian-docker:0.1.2`，由自己决定何时升级；也可填 `@sha256:...` 固定到发布清单的摘要。`docker compose up -d` 每次都会检查并拉取所选镜像。
+Compose 默认从公开的 GHCR 包拉取 `ghcr.io/bt99bt/feilian-docker:latest`，无需登录，也不会在本地构建。建议在本地 `.env` 中设置 `FEILIAN_IMAGE=ghcr.io/bt99bt/feilian-docker:0.1.3`，由自己决定何时升级；也可填 `@sha256:...` 固定到发布清单的摘要。`docker compose up -d` 每次都会检查并拉取所选镜像。
 
-国内用户可以改用阿里云 ACR。双仓库发布首次成功后，在本地 `.env` 设置以下内容，再运行 `docker compose up -d`；日常使用建议将 `latest` 换成 ACR 中实际已发布的版本号。ACR 仓库需设为公开，才能免登录拉取。
+国内用户可以改用阿里云 ACR。在本地 `.env` 设置以下内容，再运行 `docker compose up -d`。需要自动跟随最新版本时，可将版本号改成 `latest`。
 
 ```dotenv
-FEILIAN_IMAGE=registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:latest
+FEILIAN_IMAGE=registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:0.1.3
 ```
 
 容器启动日志会打印 Clash/Mihomo 配置；第三条命令可随时单独输出。SOCKS5 只监听宿主机 `127.0.0.1:1080`，仅支持 TCP CONNECT。
@@ -73,7 +73,7 @@ curl.exe --socks5-hostname 127.0.0.1:1080 -I -L --max-time 15 https://www.botane
 
 ## 分享给别人
 
-当前已发布 `0.1.2`，`latest` 指向此版本。分享本仓库链接即可；对方只需下载 `compose.yaml`，运行 `docker compose up -d`，再按上文打开飞连操作页面完成自己的企业激活和扫码登录。Docker 的 Linux 环境必须提供 `/dev/net/tun`。登录数据保存在对方自己的 Docker 卷中，不在镜像或 Compose 文件里。
+当前 GHCR 和 ACR 都已发布 `0.1.3`，`latest` 指向此版本。分享本仓库链接即可；对方只需下载 `compose.yaml`，国内用户再按上文设置 ACR 地址，运行 `docker compose up -d`，最后打开飞连操作页面完成自己的企业激活和扫码登录。Docker 的 Linux 环境必须提供 `/dev/net/tun`。登录数据保存在对方自己的 Docker 卷中，不在镜像或 Compose 文件里。
 
 ## 排查与停止
 
@@ -96,14 +96,16 @@ docker compose down
 
 发布完成后逐个验证两个仓库的所有标签，确保索引摘要与各自导出结果一致、发布清单包含两个架构，并且两边各架构镜像摘要相同。凭据缺失、任一仓库推送或验证失败都会使发布失败。跨仓库推送无法保证原子性，失败时应先检查两个仓库的标签状态，再重跑失败的发布任务。镜像版本表示本仓库的封装版本，飞连客户端版本见 Dockerfile；二者独立更新。
 
+首次向 ACR 上传约 1.2 GiB 的双架构镜像层时，曾遇到长时间阻塞和 HTTP/2 协议错误。发布 builder 使用 HTTP/1.1 传输，ACR 推送步骤设置 20 分钟超时，后续发布复用仓库中已有的镜像层。公开仓库的标准 GitHub runner 虽然免费，境外到 ACR 的传输仍可能成为瓶颈；频繁发布大镜像时，应评估国内构建节点。
+
 后续发布示例：先把变更合入 `main` 并确认 Container 检查通过，再在该提交上执行：
 
 ```sh
-git tag v0.1.3
-git push origin v0.1.3
+git tag v0.1.4
+git push origin v0.1.4
 gh run list --workflow container.yml --limit 5
-docker buildx imagetools inspect ghcr.io/bt99bt/feilian-docker:0.1.3
-docker buildx imagetools inspect registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:0.1.3
+docker buildx imagetools inspect ghcr.io/bt99bt/feilian-docker:0.1.4
+docker buildx imagetools inspect registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:0.1.4
 ```
 
 后续发布递增本仓库版本号，不要将新内容重新推送到已有版本标签。旧版本不会自动补传到 ACR，首次使用 ACR 前先确认对应镜像已经发布。镜像更新后，使用方运行 `docker compose up -d` 才会拉取并重建容器。
