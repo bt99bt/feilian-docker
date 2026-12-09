@@ -2,7 +2,7 @@
 
 在 Linux 容器中运行飞连客户端，将 VPN 线路通过本机 SOCKS5 提供给 Clash/Mihomo。镜像支持 `linux/arm64` 和 `linux/amd64`：Apple 芯片 Mac 使用 ARM64，x86 Windows Docker Desktop 使用 AMD64。宿主机无需安装飞连。
 
-**验证状态：**ARM64 已在 Mac Docker Desktop 中扫码登录、连接 VPN，并通过 SOCKS5 访问 `odin.botaneeai.com` 返回 HTTP 200。AMD64 已构建并完成基础检查，尚未在 Windows 上验证登录、TUN 和 VPN 链路。飞连官方未声明支持容器部署。
+**验证状态：**2026-12-09 已在 Apple 芯片 Mac 的 Docker Desktop 上，从 ACR 匿名完整拉取并启动 `0.1.3`（ARM64）。保留原数据卷重建后无需重新扫码，VPN 自动恢复；通过 SOCKS5 访问 `odin.botaneeai.com`、`www.botaneeai.com` 均返回 HTTP 200，noVNC 页面与 WebSocket 通道正常。AMD64 已构建并完成基础检查，尚未在 Windows 上验证登录、TUN 和 VPN 链路。飞连官方未声明支持容器部署。
 
 ## 启动
 
@@ -14,13 +14,13 @@ docker compose ps
 docker compose exec -T feilian clash-config
 ```
 
-Compose 默认从公开的 GHCR 包拉取 `ghcr.io/bt99bt/feilian-docker:latest`，无需登录，也不会在本地构建。建议在本地 `.env` 中设置 `FEILIAN_IMAGE=ghcr.io/bt99bt/feilian-docker:0.1.3`，由自己决定何时升级；也可填 `@sha256:...` 固定到发布清单的摘要。`docker compose up -d` 每次都会检查并拉取所选镜像。
-
-国内用户可以改用阿里云 ACR。在本地 `.env` 设置以下内容，再运行 `docker compose up -d`。需要自动跟随最新版本时，可将版本号改成 `latest`。
+Compose 默认从公开的阿里云 ACR 仓库拉取 `registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:latest`，无需登录，也不会在本地构建。建议在本地 `.env` 中固定已发布的版本，由自己决定何时升级：
 
 ```dotenv
 FEILIAN_IMAGE=registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:0.1.3
 ```
+
+也可填 `@sha256:...` 固定到 ACR 发布清单的摘要。`docker compose up -d` 每次都会检查并拉取所选镜像。已有 `.env` 中的 `FEILIAN_IMAGE` 会覆盖默认地址；需要使用 GHCR 时，将其改为 `ghcr.io/bt99bt/feilian-docker:0.1.3`。
 
 容器启动日志会打印 Clash/Mihomo 配置；第三条命令可随时单独输出。SOCKS5 只监听宿主机 `127.0.0.1:1080`，仅支持 TCP CONNECT。
 
@@ -73,7 +73,7 @@ curl.exe --socks5-hostname 127.0.0.1:1080 -I -L --max-time 15 https://www.botane
 
 ## 分享给别人
 
-当前 GHCR 和 ACR 都已发布 `0.1.3`，`latest` 指向此版本。分享本仓库链接即可；对方只需下载 `compose.yaml`，国内用户再按上文设置 ACR 地址，运行 `docker compose up -d`，最后打开飞连操作页面完成自己的企业激活和扫码登录。Docker 的 Linux 环境必须提供 `/dev/net/tun`。登录数据保存在对方自己的 Docker 卷中，不在镜像或 Compose 文件里。
+当前 GHCR 和 ACR 都已发布 `0.1.3`，`latest` 指向此版本。分享本仓库链接即可；对方只需下载 `compose.yaml`，运行 `docker compose up -d` 即可从 ACR 拉取镜像，最后打开飞连操作页面完成自己的企业激活和扫码登录。Docker 的 Linux 环境必须提供 `/dev/net/tun`。登录数据保存在对方自己的 Docker 卷中，不在镜像或 Compose 文件里。
 
 ## 排查与停止
 

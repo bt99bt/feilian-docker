@@ -1,6 +1,6 @@
 services:
   feilian:
-    image: ${FEILIAN_IMAGE:-ghcr.io/bt99bt/feilian-docker:latest}
+    image: ${FEILIAN_IMAGE:-registry.cn-hangzhou.aliyuncs.com/misslle/misslle_public:latest}
     pull_policy: always
     cap_add:
       - NET_ADMIN
